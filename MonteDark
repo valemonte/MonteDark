@@ -1,0 +1,480 @@
+--[[
+	SCRIPT DUMPER + REVERSE ENGINEERING
+	Hub GUI Mobile Friendly | Modo Copiar
+]]
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+
+-- Funções opcionais do ambiente
+local setclipboard = setclipboard or toclipboard or (syn and syn.write_clipboard)
+local decompile = decompile
+local getscripts = getscripts or get_scripts
+local getloadedmodules = getloadedmodules or get_loaded_modules
+
+local function getGuiParent()
+	if type(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then
+			return hui
+		end
+	end
+
+	local okCore, _ = pcall(function()
+		return CoreGui:GetChildren()
+	end)
+	if okCore then
+		return CoreGui
+	end
+
+	local player = Players.LocalPlayer
+	if player then
+		return player:WaitForChild("PlayerGui")
+	end
+
+	return game:GetService("StarterGui")
+end
+
+local parentGui = getGuiParent()
+
+local existing = parentGui:FindFirstChild("ScriptDumperHub")
+if existing then
+	existing:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ScriptDumperHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = parentGui
+
+-- Frame Principal
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 340, 0, 510)
+Main.Position = UDim2.new(0.5, -170, 0.5, -255)
+Main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
+Main.Parent = ScreenGui
+
+local MainCorner = Instance.new("UICorner")
+MainCorner.CornerRadius = UDim.new(0, 12)
+MainCorner.Parent = Main
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Color = Color3.fromRGB(50, 50, 70)
+MainStroke.Thickness = 1.2
+MainStroke.Parent = Main
+
+-- Barra de Título
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 46)
+TitleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = Main
+
+local TitleCorner = Instance.new("UICorner")
+TitleCorner.CornerRadius = UDim.new(0, 12)
+TitleCorner.Parent = TitleBar
+
+local TitleFix = Instance.new("Frame")
+TitleFix.Size = UDim2.new(1, 0, 0, 14)
+TitleFix.Position = UDim2.new(0, 0, 1, -14)
+TitleFix.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+TitleFix.BorderSizePixel = 0
+TitleFix.Parent = TitleBar
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -90, 1, 0)
+Title.Position = UDim2.new(0, 14, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Script Dumper"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 17
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 34, 0, 34)
+MinBtn.Position = UDim2.new(1, -78, 0, 6)
+MinBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 75)
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.TextSize = 16
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.Parent = TitleBar
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 7)
+MinCorner.Parent = MinBtn
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 34, 0, 34)
+CloseBtn.Position = UDim2.new(1, -40, 0, 6)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(190, 45, 45)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.TextSize = 16
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.Parent = TitleBar
+
+local CloseCorner = Instance.new("UICorner")
+CloseCorner.CornerRadius = UDim.new(0, 7)
+CloseCorner.Parent = CloseBtn
+
+-- Status
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -20, 0, 28)
+Status.Position = UDim2.new(0, 10, 0, 54)
+Status.BackgroundColor3 = Color3.fromRGB(28, 28, 38)
+Status.Text = "Pronto"
+Status.TextColor3 = Color3.fromRGB(160, 160, 180)
+Status.TextSize = 12
+Status.Font = Enum.Font.Gotham
+Status.TextTruncate = Enum.TextTruncate.AtEnd
+Status.Parent = Main
+
+local StatusCorner = Instance.new("UICorner")
+StatusCorner.CornerRadius = UDim.new(0, 6)
+StatusCorner.Parent = Status
+
+-- Filtro de busca
+local SearchBox = Instance.new("TextBox")
+SearchBox.Size = UDim2.new(1, -20, 0, 32)
+SearchBox.Position = UDim2.new(0, 10, 0, 88)
+SearchBox.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+SearchBox.PlaceholderText = "Filtrar por nome ou classe..."
+SearchBox.PlaceholderColor3 = Color3.fromRGB(110, 110, 130)
+SearchBox.Text = ""
+SearchBox.TextColor3 = Color3.fromRGB(240, 240, 255)
+SearchBox.TextSize = 13
+SearchBox.Font = Enum.Font.Gotham
+SearchBox.ClearTextOnFocus = false
+SearchBox.Parent = Main
+
+local SearchCorner = Instance.new("UICorner")
+SearchCorner.CornerRadius = UDim.new(0, 6)
+SearchCorner.Parent = SearchBox
+
+-- Lista de scripts
+local Scroll = Instance.new("ScrollingFrame")
+Scroll.Size = UDim2.new(1, -20, 0, 255)
+Scroll.Position = UDim2.new(0, 10, 0, 126)
+Scroll.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+Scroll.BorderSizePixel = 0
+Scroll.ScrollBarThickness = 4
+Scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 120)
+Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+Scroll.Parent = Main
+
+local ScrollCorner = Instance.new("UICorner")
+ScrollCorner.CornerRadius = UDim.new(0, 8)
+ScrollCorner.Parent = Scroll
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 4)
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = Scroll
+
+local ListPadding = Instance.new("UIPadding")
+ListPadding.PaddingTop = UDim.new(0, 6)
+ListPadding.PaddingLeft = UDim.new(0, 6)
+ListPadding.PaddingRight = UDim.new(0, 6)
+ListPadding.Parent = Scroll
+
+local scriptList = {}
+local lastDump = ""
+local minimized = false
+
+local function getFullPathSafe(inst)
+	local ok, full = pcall(function()
+		return inst:GetFullName()
+	end)
+	return ok and full or tostring(inst)
+end
+
+local function extractSource(scriptInstance)
+	if type(decompile) == "function" then
+		local ok, res = pcall(decompile, scriptInstance)
+		if ok and type(res) == "string" and res ~= "" then
+			return res
+		end
+	end
+
+	local okSrc, src = pcall(function()
+		return scriptInstance.Source
+	end)
+	if okSrc and type(src) == "string" and src ~= "" then
+		return src
+	end
+
+	return "-- Fonte indisponivel neste ambiente ou script protegido"
+end
+
+local function copyTextToClipboard(text)
+	if type(setclipboard) ~= "function" then
+		return false
+	end
+	local ok = pcall(setclipboard, text)
+	return ok
+end
+
+local function createScriptItem(scriptInstance, index)
+	local name = scriptInstance.Name
+	local className = scriptInstance.ClassName
+	local path = getFullPathSafe(scriptInstance)
+
+	local Item = Instance.new("Frame")
+	Item.Name = name .. " " .. className
+	Item.Size = UDim2.new(1, -4, 0, 42)
+	Item.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
+	Item.BorderSizePixel = 0
+	Item.LayoutOrder = index
+	Item.Parent = Scroll
+
+	local ItemCorner = Instance.new("UICorner")
+	ItemCorner.CornerRadius = UDim.new(0, 6)
+	ItemCorner.Parent = Item
+
+	local NameLabel = Instance.new("TextLabel")
+	NameLabel.Size = UDim2.new(1, -80, 0, 20)
+	NameLabel.Position = UDim2.new(0, 8, 0, 3)
+	NameLabel.BackgroundTransparency = 1
+	NameLabel.Text = name
+	NameLabel.TextColor3 = Color3.fromRGB(240, 240, 255)
+	NameLabel.TextSize = 13
+	NameLabel.Font = Enum.Font.GothamMedium
+	NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+	NameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	NameLabel.Parent = Item
+
+	local ClassLabel = Instance.new("TextLabel")
+	ClassLabel.Size = UDim2.new(1, -80, 0, 16)
+	ClassLabel.Position = UDim2.new(0, 8, 0, 22)
+	ClassLabel.BackgroundTransparency = 1
+	ClassLabel.Text = className
+	ClassLabel.TextColor3 = Color3.fromRGB(120, 140, 180)
+	ClassLabel.TextSize = 11
+	ClassLabel.Font = Enum.Font.Gotham
+	ClassLabel.TextXAlignment = Enum.TextXAlignment.Left
+	ClassLabel.Parent = Item
+
+	local DumpBtn = Instance.new("TextButton")
+	DumpBtn.Size = UDim2.new(0, 64, 0, 28)
+	DumpBtn.Position = UDim2.new(1, -72, 0.5, -14)
+	DumpBtn.BackgroundColor3 = Color3.fromRGB(45, 110, 200)
+	DumpBtn.Text = "Dump"
+	DumpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	DumpBtn.TextSize = 12
+	DumpBtn.Font = Enum.Font.GothamBold
+	DumpBtn.Parent = Item
+
+	local DumpCorner = Instance.new("UICorner")
+	DumpCorner.CornerRadius = UDim.new(0, 5)
+	DumpCorner.Parent = DumpBtn
+
+	DumpBtn.MouseButton1Click:Connect(function()
+		Status.Text = "Copiando: " .. name
+		Status.TextColor3 = Color3.fromRGB(255, 200, 80)
+
+		task.spawn(function()
+			local source = extractSource(scriptInstance)
+			local dumpText = string.format(
+				"==================================================\nSCRIPT DUMP\n==================================================\nName: %s\nClass: %s\nPath: %s\nDate: %s\n==================================================\n\n%s\n",
+				name,
+				className,
+				path,
+				os.date("%d/%m/%Y %H:%M:%S"),
+				source
+			)
+
+			lastDump = dumpText
+			local copied = copyTextToClipboard(dumpText)
+
+			if copied then
+				Status.Text = "Copiado: " .. name
+				Status.TextColor3 = Color3.fromRGB(80, 220, 120)
+			else
+				Status.Text = "Sem suporte a clipboard neste executor"
+				Status.TextColor3 = Color3.fromRGB(255, 100, 100)
+			end
+		end)
+	end)
+end
+
+local function applyFilter()
+	local query = SearchBox.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+	local visibleCount = 0
+
+	for _, child in ipairs(Scroll:GetChildren()) do
+		if child:IsA("Frame") then
+			local match = query == "" or child.Name:lower():find(query, 1, true) ~= nil
+			child.Visible = match
+			if match then
+				visibleCount += 1
+			end
+		end
+	end
+
+	task.defer(function()
+		if Scroll and Scroll.Parent then
+			Scroll.CanvasSize = UDim2.new(0, 0, 0, ListLayout.AbsoluteContentSize.Y + 12)
+		end
+	end)
+
+	Status.Text = string.format("Exibindo %d de %d scripts", visibleCount, #scriptList)
+	Status.TextColor3 = Color3.fromRGB(160, 200, 255)
+end
+
+SearchBox:GetPropertyChangedSignal("Text"):Connect(applyFilter)
+
+local function collectScripts()
+	local unique = {}
+	local seen = {}
+
+	local function tryAdd(inst)
+		if typeof(inst) == "Instance" and not seen[inst] then
+			if inst:IsA("LocalScript") or inst:IsA("ModuleScript") or inst:IsA("Script") then
+				seen[inst] = true
+				table.insert(unique, inst)
+			end
+		end
+	end
+
+	if type(getscripts) == "function" then
+		local ok, res = pcall(getscripts)
+		if ok and type(res) == "table" then
+			for _, v in ipairs(res) do
+				tryAdd(v)
+			end
+		end
+	end
+
+	if type(getloadedmodules) == "function" then
+		local ok, res = pcall(getloadedmodules)
+		if ok and type(res) == "table" then
+			for _, v in ipairs(res) do
+				tryAdd(v)
+			end
+		end
+	end
+
+	if #unique == 0 then
+		for _, desc in ipairs(game:GetDescendants()) do
+			tryAdd(desc)
+		end
+	end
+
+	return unique
+end
+
+local function refreshList()
+	for _, child in ipairs(Scroll:GetChildren()) do
+		if child:IsA("Frame") then
+			child:Destroy()
+		end
+	end
+
+	Status.Text = "Procurando scripts..."
+	Status.TextColor3 = Color3.fromRGB(255, 200, 80)
+
+	task.wait(0.05)
+
+	scriptList = collectScripts()
+
+	for i, scriptInst in ipairs(scriptList) do
+		createScriptItem(scriptInst, i)
+	end
+
+	applyFilter()
+end
+
+-- Botões inferiores
+local BtnFrame = Instance.new("Frame")
+BtnFrame.Size = UDim2.new(1, -20, 0, 94)
+BtnFrame.Position = UDim2.new(0, 10, 0, 396)
+BtnFrame.BackgroundTransparency = 1
+BtnFrame.Parent = Main
+
+local function createButton(text, color, yPos, callback)
+	local Btn = Instance.new("TextButton")
+	Btn.Size = UDim2.new(1, 0, 0, 42)
+	Btn.Position = UDim2.new(0, 0, 0, yPos)
+	Btn.BackgroundColor3 = color
+	Btn.Text = text
+	Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	Btn.TextSize = 14
+	Btn.Font = Enum.Font.GothamBold
+	Btn.Parent = BtnFrame
+
+	local Corner = Instance.new("UICorner")
+	Corner.CornerRadius = UDim.new(0, 8)
+	Corner.Parent = Btn
+
+	Btn.MouseButton1Click:Connect(callback)
+	return Btn
+end
+
+createButton("Atualizar Lista", Color3.fromRGB(50, 50, 70), 0, refreshList)
+
+createButton("Copiar Ultimo Dump", Color3.fromRGB(45, 110, 180), 50, function()
+	if lastDump == "" then
+		Status.Text = "Nenhum dump disponivel"
+		Status.TextColor3 = Color3.fromRGB(255, 100, 100)
+		return
+	end
+
+	if copyTextToClipboard(lastDump) then
+		Status.Text = "Copiado para a area de transferencia"
+		Status.TextColor3 = Color3.fromRGB(80, 220, 120)
+	else
+		Status.Text = "Falha ao copiar"
+		Status.TextColor3 = Color3.fromRGB(255, 100, 100)
+	end
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	Main.Size = minimized and UDim2.new(0, 340, 0, 46) or UDim2.new(0, 340, 0, 510)
+	MinBtn.Text = minimized and "+" or "-"
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	ScreenGui:Destroy()
+end)
+
+-- Arrastar janela (mouse e toque)
+local dragging = false
+local dragStart = Vector3.zero
+local startPos = Main.Position
+
+TitleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = Main.Position
+	end
+end)
+
+TitleBar.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		Main.Position = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+refreshList()
+print("Script Dumper carregado.")
