@@ -1,0 +1,565 @@
+--[[
+    SCRIPT DUMPER HUB V2.2
+    MOBILE EDITION - 1 CLICK FULL TXT
+]]
+
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UIS = game:GetService("UserInputService")
+
+local Player = Players.LocalPlayer
+
+local setclipboard = setclipboard or toclipboard
+    or (syn and syn.write_clipboard)
+
+local writefile = writefile or (syn and syn.write_file)
+
+local decompile = decompile
+local getscripts = getscripts or get_scripts
+local getloadedmodules = getloadedmodules or get_loaded_modules
+
+-- GUI PARENT
+local function getGuiParent()
+    if type(gethui) == "function" then
+        local ok, gui = pcall(gethui)
+        if ok and gui then return gui end
+    end
+
+    local ok = pcall(function()
+        return CoreGui:GetChildren()
+    end)
+
+    if ok then return CoreGui end
+
+    return Player:WaitForChild("PlayerGui")
+end
+
+local Parent = getGuiParent()
+
+local old = Parent:FindFirstChild("ScriptDumperHub")
+if old then old:Destroy() end
+
+-- THEME
+local Theme = {
+    Background = Color3.fromRGB(16,17,24),
+    Panel = Color3.fromRGB(25,27,37),
+    Element = Color3.fromRGB(34,37,50),
+    Accent = Color3.fromRGB(75,115,230),
+    Text = Color3.fromRGB(245,245,255),
+    Muted = Color3.fromRGB(145,150,170),
+    Green = Color3.fromRGB(75,210,130),
+    Red = Color3.fromRGB(205,65,65)
+}
+
+local function Corner(obj, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0,radius)
+    c.Parent = obj
+end
+
+local function Stroke(obj, color)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = 1
+    s.Parent = obj
+end
+
+-- SCREEN
+local Screen = Instance.new("ScreenGui")
+Screen.Name = "ScriptDumperHub"
+Screen.ResetOnSpawn = false
+Screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+Screen.Parent = Parent
+
+-- MAIN WINDOW
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0.92,0,0.78,0)
+Main.Position = UDim2.new(0.5,0,0.5,0)
+Main.AnchorPoint = Vector2.new(0.5,0.5)
+Main.BackgroundColor3 = Theme.Background
+Main.BorderSizePixel = 0
+Main.ClipsDescendants = true
+Main.Parent = Screen
+
+Corner(Main,14)
+Stroke(Main,Color3.fromRGB(60,65,90))
+
+local Constraint = Instance.new("UISizeConstraint")
+Constraint.MinSize = Vector2.new(280,360)
+Constraint.MaxSize = Vector2.new(420,600)
+Constraint.Parent = Main
+
+-- HEADER
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1,0,0,46)
+Header.BackgroundColor3 = Theme.Panel
+Header.BorderSizePixel = 0
+Header.Parent = Main
+
+Corner(Header,12)
+
+local HeaderFix = Instance.new("Frame")
+HeaderFix.Size = UDim2.new(1,0,0,14)
+HeaderFix.Position = UDim2.new(0,0,1,-14)
+HeaderFix.BackgroundColor3 = Theme.Panel
+HeaderFix.BorderSizePixel = 0
+HeaderFix.Parent = Header
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1,-115,1,0)
+Title.Position = UDim2.fromOffset(14,0)
+Title.BackgroundTransparency = 1
+Title.Text = "SCRIPT DUMPER"
+Title.TextColor3 = Theme.Text
+Title.TextSize = 16
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = Header
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.fromOffset(36,34)
+MinBtn.Position = UDim2.new(1,-82,0,6)
+MinBtn.BackgroundColor3 = Theme.Element
+MinBtn.Text = "—"
+MinBtn.TextColor3 = Theme.Text
+MinBtn.TextSize = 18
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.Parent = Header
+Corner(MinBtn,8)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.fromOffset(36,34)
+CloseBtn.Position = UDim2.new(1,-42,0,6)
+CloseBtn.BackgroundColor3 = Theme.Red
+CloseBtn.Text = "×"
+CloseBtn.TextColor3 = Theme.Text
+CloseBtn.TextSize = 20
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.Parent = Header
+Corner(CloseBtn,8)
+
+-- STATUS
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1,-20,0,27)
+Status.Position = UDim2.fromOffset(10,51)
+Status.BackgroundColor3 = Theme.Panel
+Status.Text = "Pronto"
+Status.TextColor3 = Theme.Muted
+Status.TextSize = 11
+Status.Font = Enum.Font.Gotham
+Status.TextTruncate = Enum.TextTruncate.AtEnd
+Status.Parent = Main
+Corner(Status,7)
+
+-- SEARCH
+local Search = Instance.new("TextBox")
+Search.Size = UDim2.new(1,-20,0,35)
+Search.Position = UDim2.fromOffset(10,84)
+Search.BackgroundColor3 = Theme.Element
+Search.PlaceholderText = "Pesquisar scripts..."
+Search.PlaceholderColor3 = Theme.Muted
+Search.Text = ""
+Search.TextColor3 = Theme.Text
+Search.TextSize = 12
+Search.Font = Enum.Font.Gotham
+Search.ClearTextOnFocus = false
+Search.Parent = Main
+Corner(Search,7)
+
+local SearchPadding = Instance.new("UIPadding")
+SearchPadding.PaddingLeft = UDim.new(0,10)
+SearchPadding.Parent = Search
+
+-- SCRIPT LIST
+local Scroll = Instance.new("ScrollingFrame")
+Scroll.Name = "ScriptList"
+Scroll.Size = UDim2.new(1,-20,1,-225)
+Scroll.Position = UDim2.fromOffset(10,125)
+Scroll.BackgroundColor3 = Theme.Panel
+Scroll.BorderSizePixel = 0
+Scroll.ScrollBarThickness = 3
+Scroll.ScrollBarImageColor3 = Theme.Accent
+Scroll.CanvasSize = UDim2.new()
+Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Scroll.Parent = Main
+Corner(Scroll,9)
+
+local Padding = Instance.new("UIPadding")
+Padding.PaddingTop = UDim.new(0,7)
+Padding.PaddingBottom = UDim.new(0,7)
+Padding.PaddingLeft = UDim.new(0,7)
+Padding.PaddingRight = UDim.new(0,7)
+Padding.Parent = Scroll
+
+local Layout = Instance.new("UIListLayout")
+Layout.Padding = UDim.new(0,6)
+Layout.SortOrder = Enum.SortOrder.LayoutOrder
+Layout.Parent = Scroll
+
+-- BOTTOM BUTTONS
+local Bottom = Instance.new("Frame")
+Bottom.Size = UDim2.new(1,-20,0,88)
+Bottom.Position = UDim2.new(0,10,1,-98)
+Bottom.BackgroundTransparency = 1
+Bottom.Parent = Main
+
+local function CreateButton(text,color,y,callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1,0,0,40)
+    btn.Position = UDim2.fromOffset(0,y)
+    btn.BackgroundColor3 = color
+    btn.Text = text
+    btn.TextColor3 = Theme.Text
+    btn.TextSize = 13
+    btn.Font = Enum.Font.GothamBold
+    btn.Parent = Bottom
+    Corner(btn,8)
+
+    btn.Activated:Connect(callback)
+    return btn
+end
+
+-- DATA
+local scriptList = {}
+local isExporting = false
+
+local function getPath(inst)
+    local ok,result = pcall(function()
+        return inst:GetFullName()
+    end)
+    return ok and result or tostring(inst)
+end
+
+local function extractSource(inst)
+    if type(decompile) == "function" then
+        local ok,result = pcall(decompile,inst)
+        if ok and type(result) == "string"
+            and result ~= "" then
+            return result
+        end
+    end
+
+    local ok,result = pcall(function()
+        return inst.Source
+    end)
+
+    if ok and type(result) == "string" then
+        return result
+    end
+
+    return "-- Fonte indisponível neste ambiente."
+end
+
+local function copyText(text)
+    if type(setclipboard) ~= "function" then
+        return false
+    end
+
+    return pcall(setclipboard,text)
+end
+
+local function saveTxtFile(fileName, content)
+    if type(writefile) ~= "function" then
+        return false
+    end
+
+    return pcall(writefile, fileName, content)
+end
+
+local function formatScriptBlock(inst, source)
+    return string.format(
+        "-- ==========================================\n-- NOME: %s\n-- CLASSE: %s\n-- CAMINHO: %s\n-- ==========================================\n\n%s\n\n",
+        inst.Name,
+        inst.ClassName,
+        getPath(inst),
+        source
+    )
+end
+
+-- CREATE ITEM
+local function CreateItem(inst,index)
+    local Item = Instance.new("Frame")
+    Item.Name = inst.Name.." "..inst.ClassName
+    Item.Size = UDim2.new(1,0,0,55)
+    Item.BackgroundColor3 = Theme.Element
+    Item.BorderSizePixel = 0
+    Item.LayoutOrder = index
+    Item.Parent = Scroll
+    Corner(Item,8)
+
+    local Name = Instance.new("TextLabel")
+    Name.Size = UDim2.new(1,-95,0,23)
+    Name.Position = UDim2.fromOffset(10,5)
+    Name.BackgroundTransparency = 1
+    Name.Text = inst.Name
+    Name.TextColor3 = Theme.Text
+    Name.TextSize = 12
+    Name.Font = Enum.Font.GothamBold
+    Name.TextXAlignment = Enum.TextXAlignment.Left
+    Name.TextTruncate = Enum.TextTruncate.AtEnd
+    Name.Parent = Item
+
+    local Class = Instance.new("TextLabel")
+    Class.Size = UDim2.new(1,-95,0,18)
+    Class.Position = UDim2.fromOffset(10,29)
+    Class.BackgroundTransparency = 1
+    Class.Text = inst.ClassName
+    Class.TextColor3 = Theme.Muted
+    Class.TextSize = 10
+    Class.Font = Enum.Font.Gotham
+    Class.TextXAlignment = Enum.TextXAlignment.Left
+    Class.Parent = Item
+
+    local Dump = Instance.new("TextButton")
+    Dump.Size = UDim2.fromOffset(68,34)
+    Dump.Position = UDim2.new(1,-77,0.5,-17)
+    Dump.BackgroundColor3 = Theme.Accent
+    Dump.Text = "DUMP"
+    Dump.TextColor3 = Theme.Text
+    Dump.TextSize = 11
+    Dump.Font = Enum.Font.GothamBold
+    Dump.Parent = Item
+    Corner(Dump,7)
+
+    Dump.Activated:Connect(function()
+        Status.Text = "Copiando: "..inst.Name
+        Status.TextColor3 = Color3.fromRGB(255,195,80)
+
+        task.spawn(function()
+            local block = formatScriptBlock(inst, extractSource(inst))
+            if copyText(block) then
+                Status.Text = "Copiado: "..inst.Name
+                Status.TextColor3 = Theme.Green
+            else
+                Status.Text = "Falha ao copiar"
+                Status.TextColor3 = Theme.Red
+            end
+        end)
+    end)
+end
+
+-- COLLECT
+local function CollectScripts()
+    local result = {}
+    local seen = {}
+
+    local function Add(inst)
+        if typeof(inst) ~= "Instance" then return end
+        if seen[inst] then return end
+
+        if inst:IsA("LocalScript")
+            or inst:IsA("ModuleScript")
+            or inst:IsA("Script") then
+
+            seen[inst] = true
+            table.insert(result,inst)
+        end
+    end
+
+    if type(getscripts) == "function" then
+        local ok,list = pcall(getscripts)
+        if ok and type(list) == "table" then
+            for _,v in ipairs(list) do
+                Add(v)
+            end
+        end
+    end
+
+    if type(getloadedmodules) == "function" then
+        local ok,list = pcall(getloadedmodules)
+        if ok and type(list) == "table" then
+            for _,v in ipairs(list) do
+                Add(v)
+            end
+        end
+    end
+
+    if #result == 0 then
+        for _,v in ipairs(game:GetDescendants()) do
+            Add(v)
+        end
+    end
+
+    return result
+end
+
+-- FILTER
+local function ApplyFilter()
+    local query = Search.Text:lower()
+    local visible = 0
+
+    for _,item in ipairs(Scroll:GetChildren()) do
+        if item:IsA("Frame") then
+            local match = query == ""
+                or item.Name:lower():find(query,1,true) ~= nil
+
+            item.Visible = match
+            if match then visible += 1 end
+        end
+    end
+
+    Status.Text = string.format(
+        "%d scripts encontrados de %d",
+        visible,#scriptList
+    )
+end
+
+Search:GetPropertyChangedSignal("Text"):Connect(ApplyFilter)
+
+-- REFRESH
+local function Refresh()
+    for _,child in ipairs(Scroll:GetChildren()) do
+        if child:IsA("Frame") then
+            child:Destroy()
+        end
+    end
+
+    Status.Text = "Carregando scripts..."
+    Status.TextColor3 = Color3.fromRGB(255,195,80)
+
+    task.spawn(function()
+        scriptList = CollectScripts()
+
+        for i,inst in ipairs(scriptList) do
+            CreateItem(inst,i)
+
+            if i % 30 == 0 then
+                task.wait()
+            end
+        end
+
+        ApplyFilter()
+
+        if #scriptList == 0 then
+            Status.Text = "Nenhum script encontrado"
+        end
+    end)
+end
+
+CreateButton("↻  ATUALIZAR LISTA",Theme.Element,0,Refresh)
+
+CreateButton("⬇  BAIXAR TUDO (.TXT)",Theme.Accent,47,function()
+    if isExporting then
+        Status.Text = "Já está baixando tudo..."
+        Status.TextColor3 = Color3.fromRGB(255,195,80)
+        return
+    end
+
+    if #scriptList == 0 then
+        scriptList = CollectScripts()
+    end
+
+    if #scriptList == 0 then
+        Status.Text = "Nenhum script encontrado"
+        Status.TextColor3 = Theme.Red
+        return
+    end
+
+    isExporting = true
+
+    task.spawn(function()
+        local chunks = {
+            string.format(
+                "-- FULL SCRIPT DUMP (1 CLICK)\n-- PlaceId: %s\n-- Total de scripts: %d\n\n",
+                tostring(game.PlaceId),
+                #scriptList
+            )
+        }
+
+        for i, inst in ipairs(scriptList) do
+            Status.Text = string.format("Extraindo tudo %d/%d...", i, #scriptList)
+            Status.TextColor3 = Color3.fromRGB(255,195,80)
+
+            table.insert(chunks, formatScriptBlock(inst, extractSource(inst)))
+
+            if i % 15 == 0 then
+                task.wait()
+            end
+        end
+
+        local fullText = table.concat(chunks)
+        local fileName = string.format("Dump_%s_%d.txt", tostring(game.PlaceId), os.time())
+
+        Status.Text = "Salvando arquivo .txt..."
+        if saveTxtFile(fileName, fullText) then
+            Status.Text = string.format("Salvo: %s (%d scripts)", fileName, #scriptList)
+            Status.TextColor3 = Theme.Green
+        elseif copyText(fullText) then
+            Status.Text = "TXT bloqueado -> tudo copiado!"
+            Status.TextColor3 = Color3.fromRGB(255,195,80)
+        else
+            Status.Text = "Falha ao salvar e copiar"
+            Status.TextColor3 = Theme.Red
+        end
+
+        isExporting = false
+    end)
+end)
+
+-- MINIMIZE
+local minimized = false
+local normalSize = Main.Size
+
+MinBtn.Activated:Connect(function()
+    minimized = not minimized
+
+    if minimized then
+        normalSize = Main.Size
+        Main.Size = UDim2.new(0.92,0,0,46)
+        MinBtn.Text = "+"
+    else
+        Main.Size = normalSize
+        MinBtn.Text = "—"
+    end
+end)
+
+CloseBtn.Activated:Connect(function()
+    Screen:Destroy()
+end)
+
+-- DRAG MOBILE + PC
+local dragging = false
+local dragStart
+local startPosition
+local dragInput
+
+Header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType == Enum.UserInputType.MouseButton1 then
+
+        dragging = true
+        dragStart = input.Position
+        startPosition = Main.Position
+
+        dragInput = input
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.Touch
+        or input.UserInputType.MouseMovement
+    ) then
+        local delta = input.Position - dragStart
+
+        Main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input == dragInput
+        or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = false
+        dragInput = nil
+    end
+end)
+
+Refresh()
+
+print("[Script Dumper] Mobile Edition 1-Click TXT carregado!")
