@@ -1,0 +1,364 @@
+--// REMOTE SPY v2 - mobile / Delta
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local genv = (getgenv and getgenv()) or _G
+
+if genv.__RSPY then pcall(genv.__RSPY) end -- fecha instância anterior
+
+local CLASSES = {RemoteEvent = "E", UnreliableRemoteEvent = "U", RemoteFunction = "F"}
+local S = {ativo = true, pausado = false, sel = nil, total = 0, ordem = 0,
+	filtro = "", selfFiring = false, skip = nil, status = ""}
+local logs, bloqueados, ignorados, fila = {}, {}, {}, {}
+
+-- ========== Serialização ==========
+local function path(i)
+	local partes, cur = {}, i
+	while cur and cur ~= game do
+		table.insert(partes, 1, cur.Name)
+		cur = cur.Parent
+	end
+	if cur ~= game then return "nil --[[" .. i.Name .. " fora do game]]" end
+	local s = "game"
+	for idx, n in ipairs(partes) do
+		if idx == 1 then s = s .. ':GetService("' .. n .. '")'
+		else s = s .. "[" .. string.format("%q", n) .. "]" end
+	end
+	return s
+end
+
+local function ser(v, d, seen)
+	local t = typeof(v)
+	if t == "string" then return string.format("%q", v)
+	elseif t == "number" then
+		if v ~= v then return "0/0" elseif v == math.huge then return "math.huge"
+		elseif v == -math.huge then return "-math.huge" end
+		return tostring(v)
+	elseif t == "boolean" or t == "nil" then return tostring(v)
+	elseif t == "Instance" then return path(v)
+	elseif t == "Vector3" then return ("Vector3.new(%s, %s, %s)"):format(v.X, v.Y, v.Z)
+	elseif t == "Vector2" then return ("Vector2.new(%s, %s)"):format(v.X, v.Y)
+	elseif t == "CFrame" then return "CFrame.new(" .. table.concat({v:GetComponents()}, ", ") .. ")"
+	elseif t == "Color3" then return ("Color3.new(%s, %s, %s)"):format(v.R, v.G, v.B)
+	elseif t == "UDim2" then return ("UDim2.new(%s, %s, %s, %s)"):format(v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset)
+	elseif t == "EnumItem" then return tostring(v)
+	elseif t == "table" then
+		d, seen = d or 0, seen or {}
+		if seen[v] or d > 4 then return "{--[[...]]}" end
+		seen[v] = true
+		local out, n = {}, #v
+		for i = 1, n do out[#out + 1] = ser(v[i], d + 1, seen) end
+		for k, val in pairs(v) do
+			if not (type(k) == "number" and k >= 1 and k <= n and k % 1 == 0) then
+				out[#out + 1] = "[" .. ser(k, d + 1, seen) .. "] = " .. ser(val, d + 1, seen)
+			end
+		end
+		seen[v] = nil
+		return "{" .. table.concat(out, ", ") .. "}"
+	end
+	return "nil --[[" .. t .. "]]"
+end
+
+local function codigoDe(e, args)
+	local a = {}
+	for i = 1, args.n do a[i] = ser(args[i]) end
+	return path(e.remote) .. ":" .. e.metodo .. "(" .. table.concat(a, ", ") .. ")"
+end
+
+-- ========== GUI ==========
+local BG, BG2 = Color3.fromRGB(28, 28, 34), Color3.fromRGB(20, 20, 26)
+local COR_NORMAL, COR_SEL = Color3.fromRGB(42, 42, 52), Color3.fromRGB(60, 90, 200)
+local COR_FLASH, COR_BLOQ = Color3.fromRGB(40, 140, 70), Color3.fromRGB(120, 40, 40)
+local BRANCO = Color3.new(1, 1, 1)
+
+local function mk(cls, props, parent)
+	local o = Instance.new(cls)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function arredondar(o, r) mk("UICorner", {CornerRadius = UDim.new(0, r or 6)}, o) end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "RSpy"; gui.ResetOnSpawn = false; gui.DisplayOrder = 999
+pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
+
+local cam = workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(640, 360)
+local W, H = math.clamp(vp.X - 68, 260, 380), math.clamp(vp.Y - 16, 200, 260)
+local LW = 120
+local RX, RW = LW + 12, W - LW - 18
+
+-- arrastar (toque e mouse). aoClicar roda se não houve arrasto
+local function arrastavel(handle, alvo, aoClicar)
+	local drag, moved, p0, pos0 = false, false, nil, nil
+	handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+			drag, moved, p0, pos0 = true, false, i.Position, alvo.Position
+			i.Changed:Connect(function()
+				if i.UserInputState == Enum.UserInputState.End then
+					drag = false
+					if not moved and aoClicar then aoClicar() end
+				end
+			end)
+		end
+	end)
+	UIS.InputChanged:Connect(function(i)
+		if drag and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+			local d = i.Position - p0
+			if d.Magnitude > 6 then moved = true end
+			if moved then
+				alvo.Position = UDim2.new(pos0.X.Scale, pos0.X.Offset + d.X, pos0.Y.Scale, pos0.Y.Offset + d.Y)
+			end
+		end
+	end)
+end
+
+-- botão flutuante (minimizado)
+local chip = mk("TextButton", {Size = UDim2.fromOffset(46, 46), Position = UDim2.fromOffset(8, 8),
+	BackgroundColor3 = Color3.fromRGB(200, 50, 50), Text = "RS", TextColor3 = BRANCO,
+	Font = Enum.Font.GothamBold, TextSize = 13, AutoButtonColor = false, ZIndex = 20}, gui)
+arredondar(chip, 23)
+
+local main = mk("Frame", {Size = UDim2.fromOffset(W, H), Position = UDim2.fromOffset(60, 8),
+	BackgroundColor3 = BG, BorderSizePixel = 0}, gui)
+arredondar(main, 8)
+
+local titulo = mk("TextLabel", {Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Color3.fromRGB(44, 44, 56),
+	Text = "  Remote Spy", TextColor3 = BRANCO, TextXAlignment = Enum.TextXAlignment.Left,
+	Font = Enum.Font.GothamBold, TextSize = 13, Active = true}, main)
+arredondar(titulo, 8)
+
+local function btnTitulo(txt, off, cor)
+	return mk("TextButton", {Size = UDim2.fromOffset(30, 24), Position = UDim2.new(1, off, 0, 3),
+		BackgroundTransparency = 1, Text = txt, TextColor3 = cor, Font = Enum.Font.GothamBold, TextSize = 16}, titulo)
+end
+local bFechar = btnTitulo("X", -32, Color3.fromRGB(255, 90, 90))
+local bMin = btnTitulo("—", -62, BRANCO)
+local bPausa = btnTitulo("II", -92, Color3.fromRGB(255, 200, 80))
+
+local busca = mk("TextBox", {Position = UDim2.fromOffset(6, 34), Size = UDim2.fromOffset(LW, 26),
+	BackgroundColor3 = BG2, PlaceholderText = "buscar...", PlaceholderColor3 = Color3.fromRGB(140, 140, 150),
+	Text = "", TextColor3 = BRANCO, Font = Enum.Font.Gotham, TextSize = 12, ClearTextOnFocus = false}, main)
+arredondar(busca, 5)
+
+local lista = mk("ScrollingFrame", {Position = UDim2.fromOffset(6, 64), Size = UDim2.fromOffset(LW, H - 70),
+	BackgroundColor3 = BG2, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y}, main)
+arredondar(lista, 5)
+mk("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, lista)
+
+local cod = mk("ScrollingFrame", {Position = UDim2.fromOffset(RX, 34), Size = UDim2.fromOffset(RW, H - 104),
+	BackgroundColor3 = BG2, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y}, main)
+arredondar(cod, 5)
+local txt = mk("TextLabel", {Size = UDim2.new(1, -8, 0, 0), Position = UDim2.fromOffset(4, 2),
+	AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(170, 255, 170),
+	Font = Enum.Font.Code, TextSize = 12, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Top, Text = ""}, cod)
+
+local acoes = mk("Frame", {Position = UDim2.fromOffset(RX, H - 66), Size = UDim2.fromOffset(RW, 60),
+	BackgroundTransparency = 1}, main)
+mk("UIGridLayout", {CellSize = UDim2.new(1 / 3, -4, 0, 28), CellPadding = UDim2.fromOffset(4, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder}, acoes)
+
+local function botao(txt_, cor, ordem, fn)
+	local b = mk("TextButton", {Text = txt_, BackgroundColor3 = cor, TextColor3 = BRANCO,
+		Font = Enum.Font.GothamBold, TextSize = 11, LayoutOrder = ordem}, acoes)
+	arredondar(b, 5)
+	b.MouseButton1Click:Connect(function() fn(b) end)
+	return b
+end
+
+arrastavel(titulo, main)
+arrastavel(chip, chip, function() main.Visible = not main.Visible end)
+
+-- ========== Lógica da lista ==========
+local function visivel(e)
+	return S.filtro == "" or e.remote.Name:lower():find(S.filtro, 1, true) ~= nil
+end
+
+local function pintar(e)
+	local c = COR_NORMAL
+	if bloqueados[e.remote] then c = COR_BLOQ end
+	if S.sel == e then c = COR_SEL end
+	if os.clock() - e.flash < 0.4 then c = COR_FLASH end
+	e.btn.BackgroundColor3 = c
+end
+
+local function mostrar(e)
+	if not e then txt.Text = S.status .. "\n-- toque num remote da lista"; return end
+	local linhas = {"-- " .. e.remote.Name .. " (" .. e.remote.ClassName .. ") x" .. e.count, codigoDe(e, e.args)}
+	for i = 2, #e.hist do linhas[#linhas + 1] = "-- anterior: " .. codigoDe(e, e.hist[i]) end
+	txt.Text = table.concat(linhas, "\n")
+end
+
+local function criar(remote, metodo)
+	S.ordem += 1
+	local b = mk("TextButton", {Size = UDim2.new(1, -4, 0, 28), BackgroundColor3 = COR_NORMAL, TextColor3 = BRANCO,
+		Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd, AutoButtonColor = false, LayoutOrder = -S.ordem}, lista)
+	arredondar(b, 4)
+	local e = {remote = remote, metodo = metodo, btn = b, count = 0, hist = {}, flash = 0}
+	logs[remote] = e
+	b.Visible = visivel(e)
+	b.MouseButton1Click:Connect(function()
+		local ant = S.sel
+		S.sel = e
+		if ant then pintar(ant) end
+		pintar(e); mostrar(e)
+	end)
+	return e
+end
+
+busca:GetPropertyChangedSignal("Text"):Connect(function()
+	S.filtro = busca.Text:lower()
+	for _, e in pairs(logs) do e.btn.Visible = visivel(e) end
+end)
+
+-- ========== Botões ==========
+botao("Copiar", Color3.fromRGB(60, 90, 200), 1, function(b)
+	if S.sel and setclipboard then
+		setclipboard(codigoDe(S.sel, S.sel.args))
+		local o = b.Text; b.Text = "Copiado!"
+		task.delay(0.8, function() if b.Parent then b.Text = o end end)
+	end
+end)
+
+botao("Disparar", Color3.fromRGB(40, 140, 70), 2, function()
+	local e = S.sel
+	if not e then return end
+	S.selfFiring = true
+	task.defer(function() S.selfFiring = false end)
+	pcall(function()
+		if e.metodo == "FireServer" then e.remote:FireServer(unpack(e.args, 1, e.args.n))
+		else e.remote:InvokeServer(unpack(e.args, 1, e.args.n)) end
+	end)
+end)
+
+local bBloq
+bBloq = botao("Bloquear", Color3.fromRGB(150, 60, 60), 3, function()
+	local e = S.sel
+	if not e then return end
+	bloqueados[e.remote] = not bloqueados[e.remote] or nil
+	bBloq.Text = bloqueados[e.remote] and "Liberar" or "Bloquear"
+	pintar(e)
+end)
+
+botao("Ignorar", Color3.fromRGB(90, 90, 105), 4, function()
+	local e = S.sel
+	if not e then return end
+	ignorados[e.remote] = true
+	e.btn:Destroy(); logs[e.remote] = nil
+	S.sel = nil; mostrar(nil)
+end)
+
+botao("Limpar", Color3.fromRGB(90, 90, 105), 5, function()
+	for k, e in pairs(logs) do e.btn:Destroy(); logs[k] = nil end
+	for k in pairs(ignorados) do ignorados[k] = nil end
+	S.sel, S.total = nil, 0
+	mostrar(nil)
+end)
+
+bMin.MouseButton1Click:Connect(function() main.Visible = false end)
+bPausa.MouseButton1Click:Connect(function()
+	S.pausado = not S.pausado
+	bPausa.Text = S.pausado and ">" or "II"
+	titulo.BackgroundColor3 = S.pausado and Color3.fromRGB(110, 70, 30) or Color3.fromRGB(44, 44, 56)
+end)
+
+-- ========== Captura ==========
+local function enfileirar(remote, metodo, args)
+	if S.pausado or ignorados[remote] or #fila > 300 then return end
+	fila[#fila + 1] = {remote, metodo, args}
+end
+local function limparSkip() S.skip = nil end
+
+-- 1) hook __namecall: remote:FireServer(...)
+local okNC = pcall(function()
+	local old
+	old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+		local m = getnamecallmethod()
+		if S.ativo and (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance"
+			and CLASSES[self.ClassName] and not S.selfFiring then
+			if bloqueados[self] then return end
+			enfileirar(self, m, table.pack(...))
+			S.skip = self
+			task.defer(limparSkip)
+		end
+		return old(self, ...)
+	end))
+end)
+
+-- 2) hook da função: remote.FireServer(remote, ...) e referências guardadas
+local function hookFn(cls, nome)
+	return pcall(function()
+		local inst = Instance.new(cls)
+		local fn = inst[nome]
+		inst:Destroy()
+		local old
+		old = hookfunction(fn, newcclosure(function(self, ...)
+			if S.ativo and typeof(self) == "Instance" and CLASSES[self.ClassName]
+				and not S.selfFiring and S.skip ~= self then
+				if bloqueados[self] then return end
+				enfileirar(self, nome, table.pack(...))
+				S.skip = self
+				task.defer(limparSkip)
+			end
+			return old(self, ...)
+		end))
+	end)
+end
+local okF1 = hookFn("RemoteEvent", "FireServer")
+hookFn("UnreliableRemoteEvent", "FireServer")
+hookFn("RemoteFunction", "InvokeServer")
+
+S.status = ("-- hooks: namecall %s | função %s"):format(okNC and "OK" or "FALHOU", okF1 and "OK" or "FALHOU")
+mostrar(nil)
+
+-- ========== Loop de atualização (em lote, 8x/s) ==========
+local dirty, flash, ultimo = {}, {}, 0
+local conn = RunService.Heartbeat:Connect(function()
+	local agora = os.clock()
+	if agora - ultimo < 0.12 then return end
+	ultimo = agora
+
+	if #fila > 0 then
+		local lote = fila
+		fila = {}
+		for _, r in ipairs(lote) do
+			local remote, metodo, args = r[1], r[2], r[3]
+			if remote.Parent or true then
+				local e = logs[remote] or criar(remote, metodo)
+				e.count += 1
+				e.args = args
+				table.insert(e.hist, 1, args)
+				if #e.hist > 5 then table.remove(e.hist) end
+				e.flash = agora
+				flash[e], dirty[e] = true, true
+				S.total += 1
+			end
+		end
+		titulo.Text = "  Remote Spy (" .. S.total .. ")"
+		chip.Text = "RS\n" .. (S.total > 999 and "999+" or S.total)
+	end
+
+	for e in pairs(dirty) do
+		local tag = CLASSES[e.remote.ClassName] or "?"
+		e.btn.Text = (" [%s] %s x%d"):format(tag, e.remote.Name, e.count)
+		if S.sel == e then mostrar(e) end
+		dirty[e] = nil
+	end
+	for e in pairs(flash) do
+		pintar(e)
+		if agora - e.flash > 0.4 then flash[e] = nil; pintar(e) end
+	end
+end)
+
+genv.__RSPY = function()
+	S.ativo = false
+	conn:Disconnect()
+	gui:Destroy()
+end
+bFechar.MouseButton1Click:Connect(genv.__RSPY)
