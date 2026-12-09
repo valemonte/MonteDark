@@ -1,7 +1,4 @@
---[[
-    SCRIPT DUMPER HUB V2.2
-    MOBILE EDITION - 1 CLICK FULL TXT
-]]
+
 
 local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
