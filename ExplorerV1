@@ -1,0 +1,466 @@
+-- EXPLORER + Mobile Friendly
+
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+-- Funções do executor
+local writefile = writefile or (syn and syn.write_file)
+local makefolder = makefolder or (syn and syn.create_folder)
+local isfolder = isfolder or (syn and syn.is_folder)
+
+-- ==================== CONFIG ====================
+local PASTA_DOWNLOAD = "DexDownloads"
+
+pcall(function()
+	if isfolder and makefolder and not isfolder(PASTA_DOWNLOAD) then
+		makefolder(PASTA_DOWNLOAD)
+	end
+end)
+
+-- ==================== VARIÁVEIS ====================
+local selectedInstance = nil
+local expanded = {}
+local atualizarArvore
+
+-- ==================== SERIALIZADOR ====================
+local function serializeValue(v)
+	local t = typeof(v)
+	if t == "string" then
+		return string.format("%q", v)
+	elseif t == "number" or t == "boolean" then
+		return tostring(v)
+	elseif t == "Vector3" then
+		return string.format("Vector3.new(%.2f, %.2f, %.2f)", v.X, v.Y, v.Z)
+	elseif t == "CFrame" then
+		local x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22 = v:GetComponents()
+		return string.format("CFrame.new(%.2f,%.2f,%.2f, %.2f,%.2f,%.2f, %.2f,%.2f,%.2f, %.2f,%.2f,%.2f)",
+			x,y,z,r00,r01,r02,r10,r11,r12,r20,r21,r22)
+	elseif t == "Color3" then
+		return string.format("Color3.fromRGB(%d, %d, %d)", math.floor(v.R*255), math.floor(v.G*255), math.floor(v.B*255))
+	elseif t == "UDim2" then
+		return string.format("UDim2.new(%.2f, %d, %.2f, %d)", v.X.Scale, v.X.Offset, v.Y.Scale, v.Y.Offset)
+	elseif t == "EnumItem" then
+		return tostring(v)
+	elseif t == "Instance" then
+		return v:GetFullName()
+	else
+		return tostring(v)
+	end
+end
+
+local IMPORTANT_PROPS = {
+	"Name", "ClassName", "Parent",
+	"Size", "Position", "CFrame", "Anchored", "CanCollide", "Transparency",
+	"Material", "Color", "BrickColor", "Reflectance", "CastShadow",
+	"Value", "Text", "TextColor3", "BackgroundColor3", "Image", "ImageColor3",
+	"Enabled", "Disabled", "Visible", "PrimaryPart"
+}
+
+local function dumpInstance(inst, depth, maxDepth)
+	if depth > (maxDepth or 12) then
+		return string.rep("  ", depth) .. "-- [profundidade máxima]\n"
+	end
+
+	local indent = string.rep("  ", depth)
+	local result = {}
+
+	table.insert(result, indent .. string.format("[%s] \"%s\"", inst.ClassName, inst.Name))
+	table.insert(result, indent .. "Path: " .. inst:GetFullName())
+
+	-- Propriedades
+	for _, prop in ipairs(IMPORTANT_PROPS) do
+		local ok, val = pcall(function() return inst[prop] end)
+		if ok and val ~= nil and prop ~= "Parent" then
+			table.insert(result, indent .. "  " .. prop .. " = " .. serializeValue(val))
+		end
+	end
+
+	-- Source de scripts
+	if inst:IsA("LuaSourceContainer") then
+		local ok, src = pcall(function() return inst.Source end)
+		if ok and src and #src > 0 then
+			table.insert(result, indent .. "  ----- SOURCE -----")
+			for line in src:gmatch("[^\r\n]+") do
+				table.insert(result, indent .. "  " .. line)
+			end
+			table.insert(result, indent .. "  ----- END SOURCE -----")
+		end
+	end
+
+	-- Filhos
+	local children = inst:GetChildren()
+	if #children > 0 then
+		table.insert(result, indent .. "  Children (" .. #children .. "):")
+		for _, child in ipairs(children) do
+			table.insert(result, dumpInstance(child, depth + 1, maxDepth))
+		end
+	end
+
+	return table.concat(result, "\n") .. "\n"
+end
+
+local function downloadInstance(inst)
+	if not inst then return false, "Nenhuma instância selecionada" end
+	if not writefile then return false, "writefile não suportado" end
+
+	local nome = inst.Name:gsub("[^%w%-_]", "_")
+	local fileName = string.format("%s_%s.txt", nome, os.date("%H%M%S"))
+	local content = "=== DEX DOWNLOAD ===\n"
+	content = content .. "Data: " .. os.date("%d/%m/%Y %H:%M:%S") .. "\n"
+	content = content .. "Instância: " .. inst:GetFullName() .. "\n\n"
+	content = content .. dumpInstance(inst, 0, 15)
+
+	local path = PASTA_DOWNLOAD .. "/" .. fileName
+	local ok = pcall(function()
+		writefile(path, content)
+	end)
+
+	return ok, path
+end
+
+-- ==================== GUI MOBILE ====================
+if CoreGui:FindFirstChild("DexExplorer") then
+	CoreGui.DexExplorer:Destroy()
+end
+
+local cam = Workspace.CurrentCamera
+local vp = cam and cam.ViewportSize or Vector2.new(390, 844)
+local W = math.clamp(vp.X - 24, 260, 340)
+local H = math.clamp(vp.Y - 90, 320, 440)
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "DexExplorer"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = CoreGui
+
+-- Botão flutuante para minimizar/abrir
+local ToggleChip = Instance.new("TextButton")
+ToggleChip.Size = UDim2.fromOffset(44, 44)
+ToggleChip.Position = UDim2.fromOffset(10, 60)
+ToggleChip.BackgroundColor3 = Color3.fromRGB(40, 100, 180)
+ToggleChip.Text = "DEX"
+ToggleChip.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleChip.TextSize = 12
+ToggleChip.Font = Enum.Font.GothamBold
+ToggleChip.ZIndex = 20
+ToggleChip.Parent = ScreenGui
+Instance.new("UICorner", ToggleChip).CornerRadius = UDim.new(1, 0)
+
+-- Frame principal compacto
+local Main = Instance.new("Frame")
+Main.Size = UDim2.fromOffset(W, H)
+Main.Position = UDim2.fromOffset(math.max(12, math.floor((vp.X - W) / 2)), math.max(48, math.floor((vp.Y - H) / 2)))
+Main.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+Main.BorderSizePixel = 0
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 8)
+
+local stroke = Instance.new("UIStroke", Main)
+stroke.Color = Color3.fromRGB(50, 50, 65)
+stroke.Thickness = 1
+
+-- Título
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 34)
+TitleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = Main
+Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0, 8)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -84, 1, 0)
+Title.Position = UDim2.fromOffset(10, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Dex Mobile"
+Title.TextColor3 = Color3.fromRGB(240, 240, 255)
+Title.TextSize = 14
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.fromOffset(26, 26)
+MinBtn.Position = UDim2.new(1, -62, 0, 4)
+MinBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
+MinBtn.Text = "—"
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.TextSize = 13
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.Parent = TitleBar
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 5)
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.fromOffset(26, 26)
+CloseBtn.Position = UDim2.new(1, -32, 0, 4)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.TextSize = 13
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.Parent = TitleBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 5)
+
+-- Status
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -12, 0, 20)
+Status.Position = UDim2.fromOffset(6, 38)
+Status.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+Status.Text = "Toque em uma instância"
+Status.TextColor3 = Color3.fromRGB(160, 170, 200)
+Status.TextSize = 10
+Status.Font = Enum.Font.Gotham
+Status.TextTruncate = Enum.TextTruncate.AtEnd
+Status.Parent = Main
+Instance.new("UICorner", Status).CornerRadius = UDim.new(0, 5)
+
+-- Alturas proporcionais ao painel
+local btnAreaH = 62
+local propHeaderH = 16
+local bodyH = math.max(150, H - 38 - 24 - btnAreaH - 8)
+local explorerH = math.floor(bodyH * 0.56)
+local propH = math.max(55, bodyH - explorerH - propHeaderH - 4)
+
+-- Explorer (árvore)
+local ExplorerFrame = Instance.new("ScrollingFrame")
+ExplorerFrame.Size = UDim2.new(1, -12, 0, explorerH)
+ExplorerFrame.Position = UDim2.fromOffset(6, 62)
+ExplorerFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+ExplorerFrame.BorderSizePixel = 0
+ExplorerFrame.ScrollBarThickness = 3
+ExplorerFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+ExplorerFrame.Parent = Main
+Instance.new("UICorner", ExplorerFrame).CornerRadius = UDim.new(0, 6)
+
+local ExplorerLayout = Instance.new("UIListLayout")
+ExplorerLayout.Padding = UDim.new(0, 1)
+ExplorerLayout.Parent = ExplorerFrame
+
+local ExplorerPadding = Instance.new("UIPadding")
+ExplorerPadding.PaddingTop = UDim.new(0, 3)
+ExplorerPadding.PaddingLeft = UDim.new(0, 3)
+ExplorerPadding.PaddingRight = UDim.new(0, 3)
+ExplorerPadding.Parent = ExplorerFrame
+
+-- Properties
+local propY = 62 + explorerH + 4
+local PropLabel = Instance.new("TextLabel")
+PropLabel.Size = UDim2.new(1, -12, 0, propHeaderH)
+PropLabel.Position = UDim2.fromOffset(6, propY)
+PropLabel.BackgroundTransparency = 1
+PropLabel.Text = "Properties"
+PropLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+PropLabel.TextSize = 11
+PropLabel.Font = Enum.Font.GothamBold
+PropLabel.TextXAlignment = Enum.TextXAlignment.Left
+PropLabel.Parent = Main
+
+local PropertiesFrame = Instance.new("ScrollingFrame")
+PropertiesFrame.Size = UDim2.new(1, -12, 0, propH)
+PropertiesFrame.Position = UDim2.fromOffset(6, propY + propHeaderH)
+PropertiesFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+PropertiesFrame.BorderSizePixel = 0
+PropertiesFrame.ScrollBarThickness = 3
+PropertiesFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+PropertiesFrame.Parent = Main
+Instance.new("UICorner", PropertiesFrame).CornerRadius = UDim.new(0, 6)
+
+local PropLayout = Instance.new("UIListLayout")
+PropLayout.Padding = UDim.new(0, 1)
+PropLayout.Parent = PropertiesFrame
+
+local PropPadding = Instance.new("UIPadding")
+PropPadding.PaddingTop = UDim.new(0, 3)
+PropPadding.PaddingLeft = UDim.new(0, 5)
+PropPadding.PaddingRight = UDim.new(0, 5)
+PropPadding.Parent = PropertiesFrame
+
+-- Botões de Download
+local BtnFrame = Instance.new("Frame")
+BtnFrame.Size = UDim2.new(1, -12, 0, btnAreaH)
+BtnFrame.Position = UDim2.new(0, 6, 1, -(btnAreaH + 6))
+BtnFrame.BackgroundTransparency = 1
+BtnFrame.Parent = Main
+
+local function criarBotao(texto, cor, y, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 28)
+	btn.Position = UDim2.fromOffset(0, y)
+	btn.BackgroundColor3 = cor
+	btn.Text = texto
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextSize = 11
+	btn.Font = Enum.Font.GothamBold
+	btn.Parent = BtnFrame
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+	btn.MouseButton1Click:Connect(callback)
+	return btn
+end
+
+-- ==================== LÓGICA DO EXPLORER ====================
+local function limparProperties()
+	for _, c in ipairs(PropertiesFrame:GetChildren()) do
+		if c:IsA("TextLabel") or c:IsA("TextButton") then
+			c:Destroy()
+		end
+	end
+end
+
+local function mostrarProperties(inst)
+	limparProperties()
+	if not inst then return end
+
+	for _, prop in ipairs(IMPORTANT_PROPS) do
+		local ok, val = pcall(function() return inst[prop] end)
+		if ok and val ~= nil then
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.new(1, -4, 0, 16)
+			label.BackgroundTransparency = 1
+			label.Text = prop .. " = " .. serializeValue(val)
+			label.TextColor3 = Color3.fromRGB(200, 200, 220)
+			label.TextSize = 10
+			label.Font = Enum.Font.Code
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.TextTruncate = Enum.TextTruncate.AtEnd
+			label.Parent = PropertiesFrame
+		end
+	end
+
+	PropertiesFrame.CanvasSize = UDim2.fromOffset(0, PropLayout.AbsoluteContentSize.Y + 6)
+end
+
+local function criarItemArvore(inst, depth)
+	local item = Instance.new("TextButton")
+	item.Size = UDim2.new(1, -4, 0, 20)
+	item.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+	item.BackgroundTransparency = 0.3
+	item.Text = string.rep(" ", depth * 2) .. (expanded[inst] and "▼ " or "▶ ") .. inst.Name .. " [" .. inst.ClassName .. "]"
+	item.TextColor3 = Color3.fromRGB(220, 220, 240)
+	item.TextSize = 10
+	item.Font = Enum.Font.Code
+	item.TextXAlignment = Enum.TextXAlignment.Left
+	item.TextTruncate = Enum.TextTruncate.AtEnd
+	item.Parent = ExplorerFrame
+	Instance.new("UICorner", item).CornerRadius = UDim.new(0, 4)
+
+	item.MouseButton1Click:Connect(function()
+		selectedInstance = inst
+		Status.Text = "Sel: " .. inst:GetFullName()
+		Status.TextColor3 = Color3.fromRGB(140, 200, 255)
+		mostrarProperties(inst)
+
+		if #inst:GetChildren() > 0 then
+			expanded[inst] = not expanded[inst]
+			atualizarArvore()
+		end
+	end)
+
+	return item
+end
+
+local function adicionarRecursivo(inst, depth)
+	criarItemArvore(inst, depth)
+	if expanded[inst] then
+		for _, child in ipairs(inst:GetChildren()) do
+			adicionarRecursivo(child, depth + 1)
+		end
+	end
+end
+
+atualizarArvore = function()
+	for _, c in ipairs(ExplorerFrame:GetChildren()) do
+		if c:IsA("TextButton") then
+			c:Destroy()
+		end
+	end
+
+	local roots = {
+		Workspace,
+		game:GetService("ReplicatedStorage"),
+		game:GetService("ServerStorage"),
+		game:GetService("StarterGui"),
+		game:GetService("Lighting"),
+	}
+
+	for _, root in ipairs(roots) do
+		if root then
+			expanded[root] = expanded[root] or false
+			adicionarRecursivo(root, 0)
+		end
+	end
+
+	ExplorerFrame.CanvasSize = UDim2.fromOffset(0, ExplorerLayout.AbsoluteContentSize.Y + 8)
+end
+
+-- Botões
+criarBotao("Download Selecionado", Color3.fromRGB(40, 140, 90), 0, function()
+	if not selectedInstance then
+		Status.Text = "Nenhuma instância selecionada"
+		Status.TextColor3 = Color3.fromRGB(255, 120, 120)
+		return
+	end
+	local ok, path = downloadInstance(selectedInstance)
+	if ok then
+		Status.Text = "✅ Salvo: " .. path
+		Status.TextColor3 = Color3.fromRGB(80, 220, 130)
+	else
+		Status.Text = "❌ Erro ao salvar"
+		Status.TextColor3 = Color3.fromRGB(255, 110, 110)
+	end
+end)
+
+criarBotao("Download Workspace Completo", Color3.fromRGB(40, 100, 180), 32, function()
+	local ok, path = downloadInstance(Workspace)
+	if ok then
+		Status.Text = "✅ Workspace salvo!"
+		Status.TextColor3 = Color3.fromRGB(80, 220, 130)
+	else
+		Status.Text = "❌ Erro ao baixar Workspace"
+		Status.TextColor3 = Color3.fromRGB(255, 110, 110)
+	end
+end)
+
+-- Minimizar / Fechar / Arrastar
+MinBtn.MouseButton1Click:Connect(function()
+	Main.Visible = false
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	ScreenGui:Destroy()
+end)
+
+local function tornarArrastavel(handle, alvo, aoClicar)
+	local drag, moved, dragStart, startPos = false, false, nil, nil
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			drag, moved, dragStart, startPos = true, false, input.Position, alvo.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					drag = false
+					if not moved and aoClicar then aoClicar() end
+				end
+			end)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if drag and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 6 then moved = true end
+			if moved then
+				alvo.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end
+	end)
+end
+
+tornarArrastavel(TitleBar, Main)
+tornarArrastavel(ToggleChip, ToggleChip, function()
+	Main.Visible = not Main.Visible
+end)
+
+-- Inicia
+atualizarArvore()
+print("✅ Dex Mobile carregado!")
+print("Pasta de downloads: workspace/DexDownloads")
