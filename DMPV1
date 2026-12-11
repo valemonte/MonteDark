@@ -1,0 +1,473 @@
+--[[
+	ADVANCED VM DUMPER
+	Focado em VM-based Obfuscators
+	Hub GUI Mobile + Download
+]]
+
+-- ==================== STEALTH ====================
+local function protect(fn)
+	if newcclosure then return newcclosure(fn) end
+	return fn
+end
+
+pcall(function()
+	if getgenv then getgenv().VMDumper = nil end
+end)
+
+-- ==================== SERVIÇOS ====================
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+
+local writefile = writefile or (syn and syn.write_file)
+local makefolder = makefolder or (syn and syn.create_folder)
+local isfolder = isfolder or (syn and syn.is_folder)
+local setclipboard = setclipboard or toclipboard
+
+-- ==================== CONFIG ====================
+local CONFIG = {
+	Pasta = "VM_Dumps",
+	TamanhoMinimo = 120,
+	AutoDeepScan = true,          -- faz deep scan automático após capturar
+	MaxStrings = 400,             -- limite de strings para não travar
+}
+
+-- ==================== VARIÁVEIS ====================
+local dumps = {}
+local contador = 0
+local original_loadstring = loadstring
+local ultimoCodigo = nil
+
+-- ==================== FUNÇÕES AUXILIARES ====================
+local function criarPasta()
+	pcall(function()
+		if not isfolder(CONFIG.Pasta) then
+			makefolder(CONFIG.Pasta)
+		end
+	end)
+end
+criarPasta()
+
+local function limparNome(str)
+	return (tostring(str or "dump")):gsub("[^%w%-_]", "_"):sub(1, 40)
+end
+
+local function salvarArquivo(nome, conteudo)
+	local caminho = CONFIG.Pasta .. "/" .. nome
+	local ok = false
+	if writefile then
+		ok = pcall(writefile, caminho, conteudo)
+	end
+	return ok, caminho
+end
+
+local function extrairStrings(codigo)
+	local strings = {}
+	local seen = {}
+
+	-- Strings entre aspas simples e duplas
+	for s in codigo:gmatch([=[%b""]=]) do
+		local clean = s:sub(2, -2)
+		if #clean >= 4 and #clean <= 300 and not seen[clean] then
+			seen[clean] = true
+			table.insert(strings, clean)
+		end
+	end
+	for s in codigo:gmatch([=[%b'']=]) do
+		local clean = s:sub(2, -2)
+		if #clean >= 4 and #clean <= 300 and not seen[clean] then
+			seen[clean] = true
+			table.insert(strings, clean)
+		end
+	end
+
+	-- Strings longas possíveis (constantes de VM)
+	for s in codigo:gmatch("[%w%p]{15,120}") do
+		if not seen[s] and not s:find("function") and not s:find("local") then
+			seen[s] = true
+			table.insert(strings, s)
+		end
+	end
+
+	return strings
+end
+
+local function deepScan(codigo, origem)
+	local resultado = {
+		raw = codigo,
+		strings = {},
+		info = {},
+	}
+
+	-- Extração de strings
+	local strs = extrairStrings(codigo)
+	for i, s in ipairs(strs) do
+		if i <= CONFIG.MaxStrings then
+			table.insert(resultado.strings, s)
+		end
+	end
+
+	-- Detecta possíveis características de VM
+	local lower = codigo:lower()
+	if lower:find("opcode") or lower:find("bytecode") or lower:find("interpreter") or lower:find("vm") or lower:find("dispatch") then
+		table.insert(resultado.info, "Possível VM detectada (palavras-chave encontradas)")
+	end
+	if #codigo > 15000 then
+		table.insert(resultado.info, "Payload grande (típico de VM)")
+	end
+	if lower:find("getfenv") or lower:find("setfenv") or lower:find("debug%.") then
+		table.insert(resultado.info, "Uso de getfenv/debug detectado")
+	end
+
+	return resultado
+end
+
+local function registrarDump(data)
+	contador += 1
+	local id = contador
+	local tipo = "VM/Script"
+	local lower = (data.codigo or ""):lower()
+
+	if lower:find("fireserver") or lower:find("remote") then
+		tipo = "Remote+VM"
+	elseif #data.codigo > 20000 then
+		tipo = "VM Grande"
+	end
+
+	local nomeBase = string.format("%02d_%s_%s", id, limparNome(tipo), os.date("%H%M%S"))
+
+	-- 1. Salva o raw
+	local rawNome = nomeBase .. "_RAW.txt"
+	local rawContent = string.format([[
+==================================================
+VM DUMP - RAW
+==================================================
+ID: %d
+Tipo: %s
+Origem: %s
+Tamanho: %d
+Horário: %s
+==================================================
+
+%s
+]], id, tipo, data.origem or "?", #data.codigo, os.date("%d/%m/%Y %H:%M:%S"), data.codigo)
+
+	salvarArquivo(rawNome, rawContent)
+
+	-- 2. Deep Scan
+	local deep = deepScan(data.codigo, data.origem)
+
+	-- 3. Salva strings separadas (muito útil em VM)
+	if #deep.strings > 0 then
+		local strContent = "=== STRINGS EXTRAÍDAS (" .. #deep.strings .. ") ===\n\n"
+		for i, s in ipairs(deep.strings) do
+			strContent = strContent .. string.format("[%03d] %s\n", i, s)
+		end
+		salvarArquivo(nomeBase .. "_STRINGS.txt", strContent)
+	end
+
+	-- 4. Info
+	local infoContent = "=== INFORMAÇÕES DO DEEP SCAN ===\n\n"
+	for _, v in ipairs(deep.info) do
+		infoContent = infoContent .. "- " .. v .. "\n"
+	end
+	infoContent = infoContent .. "\nTotal de strings extraídas: " .. #deep.strings
+	salvarArquivo(nomeBase .. "_INFO.txt", infoContent)
+
+	local entry = {
+		id = id,
+		tipo = tipo,
+		origem = data.origem,
+		codigo = data.codigo,
+		arquivo = rawNome,
+		strings = #deep.strings,
+		horario = os.date("%H:%M:%S")
+	}
+
+	table.insert(dumps, 1, entry)
+	ultimoCodigo = data.codigo
+
+	return entry
+end
+
+-- ==================== HOOKS ====================
+local hooked_loadstring = protect(function(codigo, chunkname)
+	if typeof(codigo) == "string" and #codigo >= CONFIG.TamanhoMinimo then
+		registrarDump({
+			codigo = codigo,
+			origem = "loadstring"
+		})
+	end
+	return original_loadstring(codigo, chunkname)
+end)
+
+loadstring = hooked_loadstring
+
+pcall(function()
+	local g = getgenv and getgenv()
+	if g then g.loadstring = hooked_loadstring end
+end)
+
+-- HttpGet hook
+pcall(function()
+	local mt = getrawmetatable(game)
+	if not mt then return end
+	setreadonly(mt, false)
+	local old = mt.__namecall
+
+	mt.__namecall = protect(function(self, ...)
+		local method = getnamecallmethod()
+		local args = {...}
+
+		if (method == "HttpGet" or method == "HttpGetAsync" or method == "GetAsync") and typeof(args[1]) == "string" then
+			local result = old(self, ...)
+			if typeof(result) == "string" and #result >= CONFIG.TamanhoMinimo then
+				registrarDump({
+					codigo = result,
+					origem = "HttpGet"
+				})
+			end
+			return result
+		end
+		return old(self, ...)
+	end)
+
+	setreadonly(mt, true)
+end)
+
+-- ==================== HUB GUI ====================
+if CoreGui:FindFirstChild("VMDumperHub") then
+	CoreGui.VMDumperHub:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "VMDumperHub"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.Parent = CoreGui
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 350, 0, 530)
+Main.Position = UDim2.new(0.5, -175, 0.5, -265)
+Main.BackgroundColor3 = Color3.fromRGB(13, 13, 19)
+Main.BorderSizePixel = 0
+Main.Parent = ScreenGui
+
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 14)
+local stroke = Instance.new("UIStroke", Main)
+stroke.Color = Color3.fromRGB(50, 50, 75)
+stroke.Thickness = 1.3
+
+-- Título
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 52)
+TitleBar.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = Main
+Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0, 14)
+
+local TitleFix = Instance.new("Frame")
+TitleFix.Size = UDim2.new(1, 0, 0, 16)
+TitleFix.Position = UDim2.new(0, 0, 1, -16)
+TitleFix.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
+TitleFix.BorderSizePixel = 0
+TitleFix.Parent = TitleBar
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -55, 1, 0)
+Title.Position = UDim2.new(0, 16, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "VM Dumper"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 18
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 38, 0, 38)
+CloseBtn.Position = UDim2.new(1, -45, 0, 7)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(190, 50, 50)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.TextSize = 18
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.Parent = TitleBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 8)
+
+-- Status
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -24, 0, 30)
+Status.Position = UDim2.new(0, 12, 0, 62)
+Status.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
+Status.Text = "Aguardando VM / Script..."
+Status.TextColor3 = Color3.fromRGB(150, 170, 210)
+Status.TextSize = 13
+Status.Font = Enum.Font.Gotham
+Status.Parent = Main
+Instance.new("UICorner", Status).CornerRadius = UDim.new(0, 8)
+
+-- Lista
+local Scroll = Instance.new("ScrollingFrame")
+Scroll.Size = UDim2.new(1, -24, 0, 300)
+Scroll.Position = UDim2.new(0, 12, 0, 100)
+Scroll.BackgroundColor3 = Color3.fromRGB(18, 18, 26)
+Scroll.BorderSizePixel = 0
+Scroll.ScrollBarThickness = 5
+Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+Scroll.Parent = Main
+Instance.new("UICorner", Scroll).CornerRadius = UDim.new(0, 10)
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 6)
+ListLayout.Parent = Scroll
+
+local ListPadding = Instance.new("UIPadding")
+ListPadding.PaddingTop = UDim.new(0, 8)
+ListPadding.PaddingLeft = UDim.new(0, 8)
+ListPadding.PaddingRight = UDim.new(0, 8)
+ListPadding.PaddingBottom = UDim.new(0, 8)
+ListPadding.Parent = Scroll
+
+local function atualizarLista()
+	for _, obj in ipairs(Scroll:GetChildren()) do
+		if obj:IsA("Frame") then obj:Destroy() end
+	end
+
+	for _, data in ipairs(dumps) do
+		local Item = Instance.new("Frame")
+		Item.Size = UDim2.new(1, -4, 0, 60)
+		Item.BackgroundColor3 = Color3.fromRGB(28, 28, 40)
+		Item.BorderSizePixel = 0
+		Item.Parent = Scroll
+		Instance.new("UICorner", Item).CornerRadius = UDim.new(0, 8)
+
+		local Nome = Instance.new("TextLabel")
+		Nome.Size = UDim2.new(1, -100, 0, 22)
+		Nome.Position = UDim2.new(0, 12, 0, 6)
+		Nome.BackgroundTransparency = 1
+		Nome.Text = "#" .. data.id .. "  " .. data.tipo
+		Nome.TextColor3 = Color3.fromRGB(245, 245, 255)
+		Nome.TextSize = 14
+		Nome.Font = Enum.Font.GothamMedium
+		Nome.TextXAlignment = Enum.TextXAlignment.Left
+		Nome.TextTruncate = Enum.TextTruncate.AtEnd
+		Nome.Parent = Item
+
+		local Info = Instance.new("TextLabel")
+		Info.Size = UDim2.new(1, -100, 0, 18)
+		Info.Position = UDim2.new(0, 12, 0, 30)
+		Info.BackgroundTransparency = 1
+		Info.Text = data.origem .. "  •  " .. #data.codigo .. " chars  •  " .. (data.strings or 0) .. " strings"
+		Info.TextColor3 = Color3.fromRGB(130, 145, 175)
+		Info.TextSize = 12
+		Info.Font = Enum.Font.Gotham
+		Info.TextXAlignment = Enum.TextXAlignment.Left
+		Info.Parent = Item
+
+		local DownloadBtn = Instance.new("TextButton")
+		DownloadBtn.Size = UDim2.new(0, 86, 0, 36)
+		DownloadBtn.Position = UDim2.new(1, -96, 0.5, -18)
+		DownloadBtn.BackgroundColor3 = Color3.fromRGB(40, 160, 90)
+		DownloadBtn.Text = "Download"
+		DownloadBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		DownloadBtn.TextSize = 13
+		DownloadBtn.Font = Enum.Font.GothamBold
+		DownloadBtn.Parent = Item
+		Instance.new("UICorner", DownloadBtn).CornerRadius = UDim.new(0, 7)
+
+		DownloadBtn.MouseButton1Click:Connect(function()
+			local ok = salvarArquivo(data.arquivo, data.codigo)
+			if ok then
+				Status.Text = "✅ Baixado: " .. data.arquivo
+				Status.TextColor3 = Color3.fromRGB(80, 220, 130)
+			else
+				Status.Text = "❌ Erro ao salvar"
+				Status.TextColor3 = Color3.fromRGB(255, 110, 110)
+			end
+		end)
+	end
+
+	Scroll.CanvasSize = UDim2.new(0, 0, 0, ListLayout.AbsoluteContentSize.Y + 16)
+	Status.Text = "Dumps VM: " .. #dumps
+	Status.TextColor3 = Color3.fromRGB(150, 180, 255)
+end
+
+-- Botões
+local BtnFrame = Instance.new("Frame")
+BtnFrame.Size = UDim2.new(1, -24, 0, 100)
+BtnFrame.Position = UDim2.new(0, 12, 0, 415)
+BtnFrame.BackgroundTransparency = 1
+BtnFrame.Parent = Main
+
+local function criarBotao(texto, cor, y, callback)
+	local Btn = Instance.new("TextButton")
+	Btn.Size = UDim2.new(1, 0, 0, 44)
+	Btn.Position = UDim2.new(0, 0, 0, y)
+	Btn.BackgroundColor3 = cor
+	Btn.Text = texto
+	Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	Btn.TextSize = 15
+	Btn.Font = Enum.Font.GothamBold
+	Btn.Parent = BtnFrame
+	Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 10)
+	Btn.MouseButton1Click:Connect(callback)
+end
+
+criarBotao("Download Último", Color3.fromRGB(40, 160, 90), 0, function()
+	if #dumps > 0 then
+		local d = dumps[1]
+		local ok = salvarArquivo(d.arquivo, d.codigo)
+		Status.Text = ok and "✅ Último dump baixado!" or "❌ Erro ao salvar"
+		Status.TextColor3 = ok and Color3.fromRGB(80, 220, 130) or Color3.fromRGB(255, 110, 110)
+	else
+		Status.Text = "Nenhum dump ainda"
+		Status.TextColor3 = Color3.fromRGB(255, 110, 110)
+	end
+end)
+
+criarBotao("Limpar Lista", Color3.fromRGB(55, 50, 70), 52, function()
+	table.clear(dumps)
+	atualizarLista()
+	Status.Text = "Lista limpa"
+	Status.TextColor3 = Color3.fromRGB(210, 170, 100)
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+	ScreenGui:Destroy()
+end)
+
+-- Arrastar
+local dragging, dragStart, startPos
+TitleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = Main.Position
+	end
+end)
+TitleBar.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+-- Atualiza quando captura
+local oldRegistrar = registrarDump
+registrarDump = function(data)
+	local entry = oldRegistrar(data)
+	atualizarLista()
+	Status.Text = "✅ VM/Script capturado + Deep Scan feito"
+	Status.TextColor3 = Color3.fromRGB(80, 220, 130)
+	return entry
+end
+
+atualizarLista()
+print("✅ VM Dumper carregado!")
+print("Pasta: workspace/VM_Dumps")
+print("Arquivos gerados: RAW + STRINGS + INFO")
